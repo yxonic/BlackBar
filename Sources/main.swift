@@ -57,66 +57,111 @@ final class PrivateDFR {
     }
 }
 
-// MARK: - Blank Control Strip (keeps Touch Bar black when modal is not active)
+// MARK: - Blank Control Strip (keeps Touch Bar black when enabled, restores original when disabled)
 
 final class BlankControlStrip {
     static let shared = BlankControlStrip()
 
-    private let agentDomain = "com.apple.touchbar.agent"
-    private let stripDomain = "com.apple.controlstrip"
+    private let agentDomain = "com.apple.touchbar.agent" as CFString
+    private let stripDomain = "com.apple.controlstrip" as CFString
 
     private init() {}
 
     func apply() {
         let defaults = UserDefaults.standard
-        if defaults.object(forKey: "backupSaved") as? Bool != true {
-            let agent = UserDefaults(suiteName: agentDomain)
-            let strip = UserDefaults(suiteName: stripDomain)
-            defaults.set(agent?.object(forKey: "PresentationModeGlobal") ?? NSNull(), forKey: "backupPresentationModeGlobal")
-            defaults.set(strip?.array(forKey: "FullCustomized") ?? [], forKey: "backupFullCustomized")
-            defaults.set(strip?.array(forKey: "MiniCustomized") ?? [], forKey: "backupMiniCustomized")
+        if !defaults.bool(forKey: "backupSaved") {
+            let currentMode = CFPreferencesCopyAppValue("PresentationModeGlobal" as CFString, agentDomain) as? String
+            let currentFull = CFPreferencesCopyAppValue("FullCustomized" as CFString, stripDomain) as? [String]
+            let currentMini = CFPreferencesCopyAppValue("MiniCustomized" as CFString, stripDomain) as? [String]
+
+            // If Touch Bar is already blanked (e.g. left over from a prior run), don't save the blank state as "original".
+            let alreadyBlanked = (currentMode == "fullControlStrip")
+                && (currentFull?.isEmpty ?? false)
+                && (currentMini?.isEmpty ?? true)
+
+            if !alreadyBlanked {
+                if let mode = currentMode {
+                    defaults.set(true, forKey: "backupHasPresentationMode")
+                    defaults.set(mode, forKey: "backupPresentationModeGlobal")
+                } else {
+                    defaults.set(false, forKey: "backupHasPresentationMode")
+                }
+
+                if let full = currentFull, !full.isEmpty {
+                    defaults.set(true, forKey: "backupHasFullCustomized")
+                    defaults.set(full, forKey: "backupFullCustomized")
+                } else {
+                    defaults.set(false, forKey: "backupHasFullCustomized")
+                }
+
+                if let mini = currentMini, !mini.isEmpty {
+                    defaults.set(true, forKey: "backupHasMiniCustomized")
+                    defaults.set(mini, forKey: "backupMiniCustomized")
+                } else {
+                    defaults.set(false, forKey: "backupHasMiniCustomized")
+                }
+            } else {
+                defaults.set(false, forKey: "backupHasPresentationMode")
+                defaults.set(false, forKey: "backupHasFullCustomized")
+                defaults.set(false, forKey: "backupHasMiniCustomized")
+            }
+
             defaults.set(true, forKey: "backupSaved")
             defaults.synchronize()
         }
 
-        if let agent = UserDefaults(suiteName: agentDomain) {
-            agent.set("fullControlStrip", forKey: "PresentationModeGlobal")
-            agent.synchronize()
-        }
-        if let strip = UserDefaults(suiteName: stripDomain) {
-            strip.set([], forKey: "FullCustomized")
-            strip.set([], forKey: "MiniCustomized")
-            strip.synchronize()
-        }
+        CFPreferencesSetAppValue("PresentationModeGlobal" as CFString, "fullControlStrip" as CFString, agentDomain)
+        CFPreferencesAppSynchronize(agentDomain)
+
+        CFPreferencesSetAppValue("FullCustomized" as CFString, [] as CFArray, stripDomain)
+        CFPreferencesSetAppValue("MiniCustomized" as CFString, [] as CFArray, stripDomain)
+        CFPreferencesAppSynchronize(stripDomain)
+
         restartControlStrip()
     }
 
     func restore() {
         let defaults = UserDefaults.standard
-        guard defaults.object(forKey: "backupSaved") as? Bool == true else {
-            restartControlStrip()
-            return
+
+        if defaults.bool(forKey: "backupSaved") {
+            if defaults.bool(forKey: "backupHasPresentationMode"),
+               let mode = defaults.string(forKey: "backupPresentationModeGlobal") {
+                CFPreferencesSetAppValue("PresentationModeGlobal" as CFString, mode as CFString, agentDomain)
+            } else {
+                CFPreferencesSetAppValue("PresentationModeGlobal" as CFString, nil, agentDomain)
+            }
+
+            if defaults.bool(forKey: "backupHasFullCustomized"),
+               let full = defaults.stringArray(forKey: "backupFullCustomized"), !full.isEmpty {
+                CFPreferencesSetAppValue("FullCustomized" as CFString, full as CFArray, stripDomain)
+            } else {
+                CFPreferencesSetAppValue("FullCustomized" as CFString, nil, stripDomain)
+            }
+
+            if defaults.bool(forKey: "backupHasMiniCustomized"),
+               let mini = defaults.stringArray(forKey: "backupMiniCustomized"), !mini.isEmpty {
+                CFPreferencesSetAppValue("MiniCustomized" as CFString, mini as CFArray, stripDomain)
+            } else {
+                CFPreferencesSetAppValue("MiniCustomized" as CFString, nil, stripDomain)
+            }
+
+            defaults.removeObject(forKey: "backupSaved")
+            defaults.removeObject(forKey: "backupHasPresentationMode")
+            defaults.removeObject(forKey: "backupPresentationModeGlobal")
+            defaults.removeObject(forKey: "backupHasFullCustomized")
+            defaults.removeObject(forKey: "backupFullCustomized")
+            defaults.removeObject(forKey: "backupHasMiniCustomized")
+            defaults.removeObject(forKey: "backupMiniCustomized")
+            defaults.synchronize()
+        } else {
+            // Fallback: clear blank overrides back to macOS defaults
+            CFPreferencesSetAppValue("PresentationModeGlobal" as CFString, nil, agentDomain)
+            CFPreferencesSetAppValue("FullCustomized" as CFString, nil, stripDomain)
+            CFPreferencesSetAppValue("MiniCustomized" as CFString, nil, stripDomain)
         }
 
-        if let agent = UserDefaults(suiteName: agentDomain) {
-            let backup = defaults.object(forKey: "backupPresentationModeGlobal")
-            if backup is NSNull || backup == nil {
-                agent.removeObject(forKey: "PresentationModeGlobal")
-            } else {
-                agent.set(backup, forKey: "PresentationModeGlobal")
-            }
-            agent.synchronize()
-        }
-        if let strip = UserDefaults(suiteName: stripDomain) {
-            strip.set(defaults.array(forKey: "backupFullCustomized") ?? [], forKey: "FullCustomized")
-            strip.set(defaults.array(forKey: "backupMiniCustomized") ?? [], forKey: "MiniCustomized")
-            strip.synchronize()
-        }
-        defaults.removeObject(forKey: "backupSaved")
-        defaults.removeObject(forKey: "backupPresentationModeGlobal")
-        defaults.removeObject(forKey: "backupFullCustomized")
-        defaults.removeObject(forKey: "backupMiniCustomized")
-        defaults.synchronize()
+        CFPreferencesAppSynchronize(agentDomain)
+        CFPreferencesAppSynchronize(stripDomain)
         restartControlStrip()
     }
 
@@ -804,6 +849,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         enabled = true
         BlankControlStrip.shared.apply()
         PrivateDFR.shared.presentFullWidth(touchBar)
+        // Re-present briefly after ControlStrip respawns so modal bar stays on top
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self = self, self.enabled else { return }
+            PrivateDFR.shared.presentFullWidth(self.touchBar)
+        }
     }
 
     private func disableSliding() {
@@ -820,17 +870,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             NSWorkspace.sessionDidBecomeActiveNotification
         ]
         for name in wakeNotifications {
-            wsCenter.addObserver(self, selector: #selector(handleReassert), name: name, object: nil)
+            wsCenter.addObserver(self, selector: #selector(handleWakeReassert), name: name, object: nil)
         }
+        wsCenter.addObserver(
+            self,
+            selector: #selector(handleAppActivated),
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
     }
 
-    @objc private func handleReassert() {
+    @objc private func handleWakeReassert() {
         guard enabled else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self = self, self.enabled else { return }
             BlankControlStrip.shared.apply()
             PrivateDFR.shared.presentFullWidth(self.touchBar)
         }
+    }
+
+    @objc private func handleAppActivated() {
+        guard enabled else { return }
+        PrivateDFR.shared.presentFullWidth(touchBar)
     }
 
     // MARK: Menu Bar UI
@@ -853,7 +914,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
         let statusTitle = enabled
             ? "BlackBar: On (left brightness / right volume)"
-            : "BlackBar: Paused"
+            : "BlackBar: Off (original Touch Bar)"
         let header = NSMenuItem(title: statusTitle, action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
@@ -861,16 +922,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         menu.addItem(NSMenuItem.separator())
 
         let toggleItem = NSMenuItem(
-            title: enabled ? "Pause" : "Resume",
+            title: enabled ? "Turn Off BlackBar" : "Turn On BlackBar",
             action: #selector(toggleEnabled),
             keyEquivalent: ""
         )
         toggleItem.target = self
         menu.addItem(toggleItem)
-
-        let reassertItem = NSMenuItem(title: "Reclaim Touch Bar", action: #selector(manualReassert), keyEquivalent: "")
-        reassertItem.target = self
-        menu.addItem(reassertItem)
 
         menu.addItem(NSMenuItem.separator())
 
@@ -923,11 +980,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         } else {
             enableSliding()
         }
-        rebuildMenu()
-    }
-
-    @objc private func manualReassert() {
-        enableSliding()
         rebuildMenu()
     }
 

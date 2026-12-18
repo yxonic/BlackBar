@@ -48,14 +48,13 @@ After launch, BlackBar lives in the menu bar:
 
 Menu options:
 
-- Pause / Resume
-- Reclaim Touch Bar (after sleep or another app steals it)
+- Turn On / Turn Off BlackBar (automatically reclaims Touch Bar on wake/app switch, and restores your original Touch Bar when turned off)
 - One-finger or two-finger swipe
 - Sensitivity
 - On-screen HUD
 - Launch at Login
 
-When sliding is enabled, BlackBar also blanks the system Control Strip so the bar stays black even if the modal Touch Bar layer briefly drops. Quitting or pausing restores your previous Control Strip preferences.
+When enabled, BlackBar also blanks the system Control Strip so the bar stays black even if the modal Touch Bar layer briefly drops. Turning it off or quitting restores your previous Control Strip preferences.
 
 ## Notes
 
